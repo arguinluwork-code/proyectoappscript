@@ -1,0 +1,128 @@
+<script>
+    // ========================================================================
+    // ANALYTICS VIEW
+    // ========================================================================
+
+    function renderAnalytics() {
+      if (appData.products.length === 0) {
+        return;
+      }
+
+      // Calcular KPIs
+      const productsWithPrice = appData.products.filter(p => p.list_price > 0 && p.standard_price > 0);
+
+      const avgMargin = productsWithPrice.length > 0
+        ? productsWithPrice.reduce((sum, p) => sum + p.margin_percent, 0) / productsWithPrice.length
+        : 0;
+
+      const totalValue = appData.products.reduce((sum, p) => sum + (p.list_price || 0), 0);
+
+      const highMargin = productsWithPrice.filter(p => p.margin_percent > 50).length;
+      const negativeMargin = productsWithPrice.filter(p => p.margin < 0).length;
+
+      // Actualizar KPIs
+      document.getElementById('analytics-avg-margin').textContent = avgMargin.toFixed(1) + '%';
+      document.getElementById('analytics-total-value').textContent = '$' + totalValue.toFixed(2);
+      document.getElementById('analytics-high-margin').textContent = highMargin;
+      document.getElementById('analytics-negative-margin').textContent = negativeMargin;
+
+      // Renderizar gráficos
+      renderCategoryDistribution();
+      renderMarginDistribution();
+      renderTopMarginProducts();
+    }
+
+    function renderCategoryDistribution() {
+      // Contar productos por categoría
+      const categoryCount = {};
+      appData.products.forEach(p => {
+        const category = p.categ_name || 'Sin categoría';
+        categoryCount[category] = (categoryCount[category] || 0) + 1;
+      });
+
+      // Ordenar y tomar top 10
+      const sorted = Object.entries(categoryCount)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10);
+
+      const max = sorted[0]?.[1] || 1;
+
+      const html = sorted.map(([category, count]) => {
+        const percentage = (count / max) * 100;
+        return `
+          <div class="chart-bar">
+            <div class="chart-label" title="${category}">${category}</div>
+            <div class="chart-bar-container">
+              <div class="chart-bar-fill" style="width: ${percentage}%"></div>
+            </div>
+            <div class="chart-value">${count}</div>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('category-distribution').innerHTML = html || '<p style="color: var(--text-secondary);">Sin datos</p>';
+    }
+
+    function renderMarginDistribution() {
+      // Rangos de margen
+      const ranges = [
+        { label: 'Negativo', min: -Infinity, max: 0, color: '#f85149' },
+        { label: '0-10%', min: 0, max: 10, color: '#d29922' },
+        { label: '10-25%', min: 10, max: 25, color: '#58a6ff' },
+        { label: '25-50%', min: 25, max: 50, color: '#3fb950' },
+        { label: '> 50%', min: 50, max: Infinity, color: '#a371f7' }
+      ];
+
+      const productsWithPrice = appData.products.filter(p => p.list_price > 0 && p.standard_price > 0);
+
+      const distribution = ranges.map(range => {
+        const count = productsWithPrice.filter(p =>
+          p.margin_percent > range.min && p.margin_percent <= range.max
+        ).length;
+        return { ...range, count };
+      });
+
+      const max = Math.max(...distribution.map(d => d.count), 1);
+
+      const html = distribution.map(d => {
+        const percentage = (d.count / max) * 100;
+        return `
+          <div class="chart-bar">
+            <div class="chart-label">${d.label}</div>
+            <div class="chart-bar-container">
+              <div class="chart-bar-fill" style="width: ${percentage}%; background: ${d.color}"></div>
+            </div>
+            <div class="chart-value">${d.count}</div>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('margin-distribution').innerHTML = html || '<p style="color: var(--text-secondary);">Sin datos</p>';
+    }
+
+    function renderTopMarginProducts() {
+      const productsWithPrice = appData.products.filter(p => p.list_price > 0 && p.standard_price > 0);
+
+      // Ordenar por margen %
+      const sorted = productsWithPrice
+        .sort((a, b) => b.margin_percent - a.margin_percent)
+        .slice(0, 20);
+
+      const tbody = document.getElementById('top-margin-tbody');
+      tbody.innerHTML = sorted.map((p, index) => `
+        <tr>
+          <td>${index + 1}</td>
+          <td><strong>${p.name}</strong></td>
+          <td>${p.categ_name || '-'}</td>
+          <td>$${p.list_price.toFixed(2)}</td>
+          <td>$${p.standard_price.toFixed(2)}</td>
+          <td>
+            <span style="color: ${p.margin_percent >= 50 ? 'var(--accent-success)' : p.margin_percent >= 25 ? 'var(--accent-primary)' : 'var(--accent-warning)'}">
+              ${p.margin_percent.toFixed(1)}%
+            </span>
+          </td>
+          <td style="color: var(--accent-success)">$${p.margin.toFixed(2)}</td>
+        </tr>
+      `).join('');
+    }
+  </script>

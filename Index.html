@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Carnicería Control</title>
+  <?!= HtmlService.createHtmlOutputFromFile('Styles').getContent(); ?>
+</head>
+<body>
+  <div class="app-container">
+    <!-- Sidebar -->
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <h1>🥩 Gestor de Productos</h1>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-item active" data-view="dashboard">
+          <span>📊</span>
+          <span>Dashboard</span>
+        </div>
+        <div class="nav-item" data-view="products">
+          <span>📦</span>
+          <span>Productos</span>
+        </div>
+        <div class="nav-item" data-view="categories">
+          <span>📁</span>
+          <span>Categorías</span>
+        </div>
+        <div class="nav-item" data-view="tags">
+          <span>🏷️</span>
+          <span>Tags</span>
+        </div>
+        <div class="nav-item" data-view="analytics">
+          <span>📈</span>
+          <span>Análisis</span>
+        </div>
+        <div class="nav-item" data-view="sync">
+          <span>🔄</span>
+          <span>Sincronización</span>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sync-status">
+          <div class="status-indicator"></div>
+          <span id="sync-status-text">Conectado</span>
+        </div>
+        <div style="font-size: 11px; color: var(--text-secondary); margin-top: 8px;">
+          Última sync: <span id="last-sync-time">-</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="main-content">
+      <div class="header">
+        <h2 id="view-title">Dashboard</h2>
+        <div class="header-actions">
+          <button class="btn btn-secondary" onclick="refreshData()">
+            <span>🔄</span>
+            <span>Actualizar</span>
+          </button>
+          <button class="btn btn-primary hidden" onclick="syncToOdoo()" id="sync-to-odoo-btn">
+            <span>⬆️</span>
+            <span>Enviar cambios a Odoo</span>
+            <span class="badge-count" id="pending-count-badge">0</span>
+          </button>
+          <button class="btn btn-success" onclick="syncFromOdoo()">
+            <span>⬇️</span>
+            <span>Traer desde Odoo</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="content-area" id="content-area">
+        <!-- Dashboard View -->
+        <div id="dashboard-view">
+          <div class="stats-grid">
+            <div class="stat-card primary">
+              <div class="stat-header">
+                <div class="stat-label">Total Productos</div>
+                <div class="stat-icon">📦</div>
+              </div>
+              <div class="stat-value" id="stat-total">0</div>
+              <div class="stat-description">Productos en el sistema</div>
+            </div>
+
+            <div class="stat-card success">
+              <div class="stat-header">
+                <div class="stat-label">Activos</div>
+                <div class="stat-icon">✓</div>
+              </div>
+              <div class="stat-value" id="stat-active">0</div>
+              <div class="stat-description">Productos activos</div>
+            </div>
+
+            <div class="stat-card warning">
+              <div class="stat-header">
+                <div class="stat-label">Pendientes Sync</div>
+                <div class="stat-icon">⏳</div>
+              </div>
+              <div class="stat-value" id="stat-pending">0</div>
+              <div class="stat-description">Cambios sin sincronizar</div>
+            </div>
+
+            <div class="stat-card danger">
+              <div class="stat-header">
+                <div class="stat-label">Problemas</div>
+                <div class="stat-icon">⚠️</div>
+              </div>
+              <div class="stat-value" id="stat-problems">0</div>
+              <div class="stat-description">Sin precio, categoría o margen negativo</div>
+            </div>
+          </div>
+
+          <div class="table-container">
+            <div class="table-header">
+              <div class="table-title">Productos Recientes</div>
+              <button class="btn btn-secondary" onclick="showView('products')">Ver todos</button>
+            </div>
+            <div id="dashboard-products">
+              <!-- Products preview -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Products View -->
+        <div id="products-view" class="hidden">
+          <!-- Bulk Actions Bar -->
+          <div class="bulk-actions-bar" id="bulk-actions-bar">
+            <div class="selection-info" id="selection-info">0 productos seleccionados</div>
+            <div class="bulk-actions">
+              <button class="btn btn-secondary btn-sm" onclick="bulkChangeCategory()">
+                📁 Cambiar categoría
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="bulkChangeTax()">
+                💰 Cambiar IVA
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="bulkToggleActive()">
+                ✓ Activar/Desactivar
+              </button>
+              <button class="btn btn-primary btn-sm" onclick="bulkAdjustPrice()">
+                📈 Ajustar precio
+              </button>
+              <button class="btn btn-danger btn-sm" onclick="clearSelection()">
+                ✕ Cancelar
+              </button>
+            </div>
+          </div>
+
+          <div class="table-container">
+            <div class="table-header">
+              <div class="table-title">
+                <span id="products-count">0</span> productos
+              </div>
+              <div class="table-controls">
+                <div class="search-box">
+                  <span class="search-icon">🔍</span>
+                  <input type="text" id="product-search" placeholder="Buscar productos...">
+                </div>
+                <button class="btn btn-success btn-sm" onclick="createProduct()">
+                  ➕ Nuevo producto
+                </button>
+                <button class="btn btn-secondary btn-sm" onclick="refreshData()" title="Refrescar datos desde Sheets">
+                  🔄 Refrescar
+                </button>
+                <div class="filter-group">
+                  <button class="filter-btn active" data-filter="all">Todos</button>
+                  <button class="filter-btn" data-filter="active">Activos</button>
+                  <button class="filter-btn" data-filter="modified">Modificados</button>
+                  <button class="filter-btn" data-filter="problems">Con problemas</button>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="toggle-advanced-filters" onclick="toggleAdvancedFilters()">
+                  🔽 Filtros
+                </button>
+              </div>
+            </div>
+
+            <!-- Advanced Filters Panel -->
+            <div id="advanced-filters-panel" class="advanced-filters-panel hidden">
+              <div class="af-row">
+                <!-- Categoría -->
+                <div class="af-group">
+                  <label class="af-label">Categoría</label>
+                  <select id="af-category" class="af-select" onchange="filterProducts()">
+                    <option value="">Todas</option>
+                  </select>
+                </div>
+
+                <!-- IVA -->
+                <div class="af-group">
+                  <label class="af-label">IVA</label>
+                  <select id="af-tax" class="af-select" onchange="filterProducts()">
+                    <option value="">Todos</option>
+                  </select>
+                </div>
+
+                <!-- Estado -->
+                <div class="af-group">
+                  <label class="af-label">Estado</label>
+                  <select id="af-status" class="af-select" onchange="filterProducts()">
+                    <option value="">Todos</option>
+                    <option value="active">Activos</option>
+                    <option value="inactive">Inactivos</option>
+                  </select>
+                </div>
+
+                <!-- POS -->
+                <div class="af-group">
+                  <label class="af-label">Disponible POS</label>
+                  <select id="af-pos" class="af-select" onchange="filterProducts()">
+                    <option value="">Todos</option>
+                    <option value="yes">Sí</option>
+                    <option value="no">No</option>
+                  </select>
+                </div>
+
+                <!-- Sync -->
+                <div class="af-group">
+                  <label class="af-label">Sincronización</label>
+                  <select id="af-sync" class="af-select" onchange="filterProducts()">
+                    <option value="">Todos</option>
+                    <option value="SYNCED">Sincronizados</option>
+                    <option value="PENDING">Pendientes</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="af-row">
+                <!-- Tags -->
+                <div class="af-group af-group-wide">
+                  <label class="af-label">Tags</label>
+                  <div id="af-tags-container" class="af-tags-container">
+                    <!-- Tag chips populated dynamically -->
+                  </div>
+                </div>
+              </div>
+
+              <div class="af-row">
+                <!-- Rango Precio -->
+                <div class="af-group">
+                  <label class="af-label">Precio Venta</label>
+                  <div class="af-range">
+                    <input type="number" id="af-price-min" class="af-input" placeholder="Min" step="0.01" oninput="filterProducts()">
+                    <span class="af-range-sep">-</span>
+                    <input type="number" id="af-price-max" class="af-input" placeholder="Max" step="0.01" oninput="filterProducts()">
+                  </div>
+                </div>
+
+                <!-- Rango Margen -->
+                <div class="af-group">
+                  <label class="af-label">Margen %</label>
+                  <div class="af-range">
+                    <input type="number" id="af-margin-min" class="af-input" placeholder="Min" step="0.1" oninput="filterProducts()">
+                    <span class="af-range-sep">-</span>
+                    <input type="number" id="af-margin-max" class="af-input" placeholder="Max" step="0.1" oninput="filterProducts()">
+                  </div>
+                </div>
+
+                <!-- Barcode -->
+                <div class="af-group">
+                  <label class="af-label">Código de barras</label>
+                  <select id="af-barcode" class="af-select" onchange="filterProducts()">
+                    <option value="">Todos</option>
+                    <option value="with">Con código</option>
+                    <option value="without">Sin código</option>
+                  </select>
+                </div>
+
+                <!-- Limpiar filtros -->
+                <div class="af-group" style="align-self: flex-end;">
+                  <button class="btn btn-secondary btn-sm" onclick="clearAdvancedFilters()">
+                    ✕ Limpiar filtros
+                  </button>
+                </div>
+              </div>
+
+              <!-- Active filters summary -->
+              <div id="af-active-summary" class="af-active-summary hidden"></div>
+            </div>
+            <div class="table-scroll-wrapper">
+              <table class="data-table" id="products-table">
+                <thead>
+                  <tr>
+                    <th class="checkbox-cell">
+                      <input type="checkbox" id="select-all-checkbox" class="product-checkbox">
+                    </th>
+                    <th>Producto</th>
+                    <th>Código Barras</th>
+                    <th>Precio Venta</th>
+                    <th>Costo</th>
+                    <th>Margen %</th>
+                    <th>Categoría</th>
+                    <th>IVA</th>
+                    <th>Tags</th>
+                    <th>Estado</th>
+                    <th>Sync</th>
+                  </tr>
+                </thead>
+                <tbody id="products-tbody">
+                  <!-- Products rows -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Categories View -->
+        <div id="categories-view" class="hidden">
+          <div class="table-container">
+            <div class="table-header">
+              <div class="table-title">
+                <span id="categories-count">0</span> categorías
+              </div>
+              <div class="table-controls">
+                <div class="search-box">
+                  <span class="search-icon">🔍</span>
+                  <input type="text" id="category-search" placeholder="Buscar categorías...">
+                </div>
+                <button class="btn btn-success btn-sm" onclick="createCategory()">
+                  ➕ Nueva categoría
+                </button>
+                <button class="btn btn-secondary btn-sm" onclick="expandAllCategories()">
+                  ▼ Expandir todo
+                </button>
+                <button class="btn btn-secondary btn-sm" onclick="collapseAllCategories()">
+                  ▶ Colapsar todo
+                </button>
+              </div>
+            </div>
+            <div style="overflow-y: auto; max-height: 700px; padding: 16px;">
+              <div id="category-tree"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tags View -->
+        <div id="tags-view" class="hidden">
+          <div class="stats-grid" style="margin-bottom: 24px;">
+            <div class="stat-card">
+              <div class="stat-header">
+                <div class="stat-label">Total Tags</div>
+                <div class="stat-icon">🏷️</div>
+              </div>
+              <div class="stat-value" id="total-tags">0</div>
+              <div class="stat-description">En todas las dimensiones</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-label" style="margin-bottom: 12px;">Dimensiones</div>
+              <div style="font-size: 13px; color: var(--text-secondary);" id="dimensions-list">
+                <!-- Lista de dimensiones -->
+              </div>
+            </div>
+          </div>
+
+          <div class="table-container">
+            <div class="table-header">
+              <div class="table-title">Gestión de Tags por Dimensión</div>
+              <div class="table-controls">
+                <button class="btn btn-success btn-sm" onclick="createTag()">
+                  ➕ Nuevo Tag
+                </button>
+                <button class="btn btn-primary btn-sm" onclick="createDimension()">
+                  📁 Nueva Dimensión
+                </button>
+              </div>
+            </div>
+            <div style="padding: 16px;">
+              <div id="tags-by-dimension"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Analytics View -->
+        <div id="analytics-view" class="hidden">
+          <!-- KPIs Financieros -->
+          <div class="stats-grid" style="margin-bottom: 24px;">
+            <div class="stat-card success">
+              <div class="stat-header">
+                <div class="stat-label">Margen Promedio</div>
+                <div class="stat-icon">💰</div>
+              </div>
+              <div class="stat-value" id="analytics-avg-margin">0%</div>
+              <div class="stat-description">En productos con precio</div>
+            </div>
+
+            <div class="stat-card primary">
+              <div class="stat-header">
+                <div class="stat-label">Valor Total Inventario</div>
+                <div class="stat-icon">📦</div>
+              </div>
+              <div class="stat-value" id="analytics-total-value">$0</div>
+              <div class="stat-description">Precio de venta total</div>
+            </div>
+
+            <div class="stat-card warning">
+              <div class="stat-header">
+                <div class="stat-label">Productos Alto Margen</div>
+                <div class="stat-icon">⬆️</div>
+              </div>
+              <div class="stat-value" id="analytics-high-margin">0</div>
+              <div class="stat-description">> 50% margen</div>
+            </div>
+
+            <div class="stat-card danger">
+              <div class="stat-header">
+                <div class="stat-label">Margen Negativo</div>
+                <div class="stat-icon">⚠️</div>
+              </div>
+              <div class="stat-value" id="analytics-negative-margin">0</div>
+              <div class="stat-description">Vendiendo a pérdida</div>
+            </div>
+          </div>
+
+          <!-- Gráficos -->
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px;">
+            <!-- Distribución por Categoría -->
+            <div class="table-container">
+              <div class="table-header">
+                <div class="table-title">Top 10 Categorías</div>
+              </div>
+              <div style="padding: 16px;">
+                <div id="category-distribution"></div>
+              </div>
+            </div>
+
+            <!-- Distribución de Márgenes -->
+            <div class="table-container">
+              <div class="table-header">
+                <div class="table-title">Distribución de Márgenes</div>
+              </div>
+              <div style="padding: 16px;">
+                <div id="margin-distribution"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Top productos -->
+          <div class="table-container">
+            <div class="table-header">
+              <div class="table-title">Top 20 Productos por Margen %</div>
+            </div>
+            <div style="overflow-x: auto;">
+              <table class="data-table" id="top-margin-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Producto</th>
+                    <th>Categoría</th>
+                    <th>Precio</th>
+                    <th>Costo</th>
+                    <th>Margen %</th>
+                    <th>Ganancia</th>
+                  </tr>
+                </thead>
+                <tbody id="top-margin-tbody">
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="sync-view" class="hidden">
+          <div class="empty-state">
+            <div class="empty-state-icon">🔄</div>
+            <div class="empty-state-title">Sincronización</div>
+            <div class="empty-state-description">Panel de sincronización en desarrollo</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loading" class="loading-overlay hidden">
+    <div class="loading-spinner"></div>
+    <div class="loading-text">Cargando...</div>
+  </div>
+
+  <?!= HtmlService.createHtmlOutputFromFile('JSCore').getContent(); ?>
+  <?!= HtmlService.createHtmlOutputFromFile('JSProducts').getContent(); ?>
+  <?!= HtmlService.createHtmlOutputFromFile('JSBulkActions').getContent(); ?>
+  <?!= HtmlService.createHtmlOutputFromFile('JSCategories').getContent(); ?>
+  <?!= HtmlService.createHtmlOutputFromFile('JSTags').getContent(); ?>
+  <?!= HtmlService.createHtmlOutputFromFile('JSAnalytics').getContent(); ?>
+</body>
+</html>

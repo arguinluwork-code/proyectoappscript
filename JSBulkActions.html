@@ -1,0 +1,200 @@
+<script>
+    // ========================================================================
+    // BULK ACTIONS
+    // ========================================================================
+
+    function bulkChangeCategory() {
+      if (appData.selectedProducts.size === 0) return;
+
+      const modal = createSelectModal(
+        'Cambiar categoría',
+        'Selecciona la nueva categoría para los productos seleccionados:',
+        (categoryId) => {
+          if (!categoryId) return;
+
+          showLoading();
+          const productIds = Array.from(appData.selectedProducts);
+
+          google.script.run
+            .withSuccessHandler((result) => {
+              hideLoading();
+              if (result.success) {
+                alert(`✓ ${result.count} productos actualizados`);
+                clearSelection();
+                loadData();
+              } else {
+                alert('Error: ' + result.error);
+              }
+            })
+            .withFailureHandler(onError)
+            .updateProductsBatch(productIds, { categ_id: parseInt(categoryId) });
+        }
+      );
+
+      // Cargar categorías
+      google.script.run
+        .withSuccessHandler((categories) => {
+          const options = categories.map(cat =>
+            `<option value="${cat.odoo_id}">${cat.complete_name || cat.name}</option>`
+          ).join('');
+          modal.querySelector('select').innerHTML = '<option value="">Seleccionar...</option>' + options;
+        })
+        .getCategories();
+    }
+
+    function bulkChangeTax() {
+      if (appData.selectedProducts.size === 0) return;
+
+      const modal = createSelectModal(
+        'Cambiar IVA',
+        'Selecciona el nuevo tipo de IVA para los productos seleccionados:',
+        (taxId) => {
+          if (!taxId) return;
+
+          showLoading();
+          const productIds = Array.from(appData.selectedProducts);
+
+          google.script.run
+            .withSuccessHandler((result) => {
+              hideLoading();
+              if (result.success) {
+                alert(`✓ ${result.count} productos actualizados`);
+                clearSelection();
+                loadData();
+              } else {
+                alert('Error: ' + result.error);
+              }
+            })
+            .withFailureHandler(onError)
+            .updateProductsBatch(productIds, { taxes_id: parseInt(taxId) });
+        }
+      );
+
+      // Cargar impuestos
+      google.script.run
+        .withSuccessHandler((taxes) => {
+          const options = taxes.map(tax =>
+            `<option value="${tax.odoo_id}">${tax.name} (${tax.amount}%)</option>`
+          ).join('');
+          modal.querySelector('select').innerHTML = '<option value="">Seleccionar...</option>' + options;
+        })
+        .getTaxes();
+    }
+
+    function bulkToggleActive() {
+      if (appData.selectedProducts.size === 0) return;
+
+      const action = confirm('¿Activar o desactivar los productos seleccionados?\n\nOK = Activar\nCancelar = Desactivar');
+      const newStatus = action;
+
+      showLoading();
+      const productIds = Array.from(appData.selectedProducts);
+
+      google.script.run
+        .withSuccessHandler((result) => {
+          hideLoading();
+          if (result.success) {
+            alert(`✓ ${result.count} productos ${newStatus ? 'activados' : 'desactivados'}`);
+            clearSelection();
+            loadData();
+          } else {
+            alert('Error: ' + result.error);
+          }
+        })
+        .withFailureHandler(onError)
+        .updateProductsBatch(productIds, { active: newStatus });
+    }
+
+    function bulkAdjustPrice() {
+      if (appData.selectedProducts.size === 0) return;
+
+      const percentage = prompt('Ingrese el porcentaje de ajuste:\n(Ej: 5 para +5%, -10 para -10%)', '5');
+      if (percentage === null) return;
+
+      const adjustment = parseFloat(percentage);
+      if (isNaN(adjustment) || adjustment === 0) {
+        alert('Porcentaje inválido');
+        return;
+      }
+
+      const productIds = Array.from(appData.selectedProducts);
+      const selectedProducts = appData.products.filter(p => productIds.includes(p.id));
+
+      if (!confirm(`¿Ajustar precios en ${adjustment > 0 ? '+' : ''}${adjustment}% para ${selectedProducts.length} productos?`)) return;
+
+      showLoading('Ajustando precios...');
+
+      // Calcular nuevos precios
+      const updates = selectedProducts.map(p => {
+        const currentPrice = parseFloat(p.list_price) || 0;
+        const newPrice = currentPrice * (1 + adjustment / 100);
+        return {
+          id: p.id,
+          list_price: Math.round(newPrice * 100) / 100 // Redondear a 2 decimales
+        };
+      });
+
+      // Actualizar productos uno por uno
+      let successCount = 0;
+      let errorCount = 0;
+
+      const updateNext = (index) => {
+        if (index >= updates.length) {
+          hideLoading();
+          if (successCount > 0) {
+            alert(`✓ ${successCount} productos actualizados\n${errorCount > 0 ? `✗ ${errorCount} errores` : ''}`);
+            clearSelection();
+            loadData();
+          } else {
+            alert('Error: No se pudieron actualizar los productos');
+          }
+          return;
+        }
+
+        const update = updates[index];
+        google.script.run
+          .withSuccessHandler(() => {
+            successCount++;
+            updateNext(index + 1);
+          })
+          .withFailureHandler(() => {
+            errorCount++;
+            updateNext(index + 1);
+          })
+          .updateProduct(update.id, { list_price: update.list_price });
+      };
+
+      updateNext(0);
+    }
+
+    function createSelectModal(title, message, onConfirm) {
+      // Crear modal simple
+      const overlay = document.createElement('div');
+      overlay.className = 'loading-overlay';
+      overlay.style.zIndex = '2000';
+
+      overlay.innerHTML = `
+        <div style="background: var(--bg-secondary); padding: 24px; border-radius: 8px; border: 1px solid var(--border-color); min-width: 400px;">
+          <h3 style="margin-bottom: 12px;">${title}</h3>
+          <p style="margin-bottom: 16px; color: var(--text-secondary);">${message}</p>
+          <select id="modal-select" class="cell-select" style="width: 100%; margin-bottom: 16px;">
+            <option value="">Cargando...</option>
+          </select>
+          <div style="display: flex; gap: 12px; justify-content: flex-end;">
+            <button class="btn btn-secondary" onclick="this.closest('.loading-overlay').remove()">Cancelar</button>
+            <button class="btn btn-primary" id="modal-confirm">Confirmar</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(overlay);
+
+      overlay.querySelector('#modal-confirm').addEventListener('click', () => {
+        const value = overlay.querySelector('#modal-select').value;
+        onConfirm(value);
+        overlay.remove();
+      });
+
+      return overlay;
+    }
+  </script>

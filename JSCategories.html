@@ -1,0 +1,350 @@
+<script>
+    // ========================================================================
+    // CATEGORIES VIEW
+    // ========================================================================
+
+    function loadCategories() {
+      showLoading();
+      google.script.run
+        .withSuccessHandler((categories) => {
+          hideLoading();
+          appData.categories = categories;
+          renderCategoryTree();
+        })
+        .withFailureHandler(onError)
+        .getCategories();
+    }
+
+    function renderCategoryTree() {
+      const container = document.getElementById('category-tree');
+      if (!container) return;
+
+      // Construir árbol jerárquico
+      const tree = buildCategoryTree(appData.categories);
+
+      // Renderizar
+      container.innerHTML = renderTreeNodes(tree);
+
+      // Update count
+      document.getElementById('categories-count').textContent = appData.categories.length;
+
+      // Setup event listeners
+      setupCategoryTreeEvents();
+    }
+
+    function buildCategoryTree(categories) {
+      // Crear mapa de categorías
+      const categoryMap = {};
+      categories.forEach(cat => {
+        categoryMap[cat.odoo_id] = {
+          ...cat,
+          children: []
+        };
+      });
+
+      // Construir árbol
+      const roots = [];
+      categories.forEach(cat => {
+        if (cat.parent_id) {
+          const parent = categoryMap[cat.parent_id];
+          if (parent) {
+            parent.children.push(categoryMap[cat.odoo_id]);
+          } else {
+            roots.push(categoryMap[cat.odoo_id]);
+          }
+        } else {
+          roots.push(categoryMap[cat.odoo_id]);
+        }
+      });
+
+      return roots;
+    }
+
+    function renderTreeNodes(nodes, level = 0) {
+      return nodes.map(node => {
+        const hasChildren = node.children && node.children.length > 0;
+        const toggleClass = hasChildren ? 'collapsed' : 'leaf';
+
+        return `
+          <div class="category-tree-item" data-category-id="${node.odoo_id}">
+            <div class="category-node" data-category-id="${node.odoo_id}">
+              <div class="category-toggle ${toggleClass}" data-category-id="${node.odoo_id}"></div>
+              <span class="category-icon">📁</span>
+              <span class="category-label">${node.name}</span>
+              <span class="category-count">${node.product_count || 0}</span>
+              <div class="category-actions">
+                <button class="category-action-btn" onclick="editCategory(${node.odoo_id}); event.stopPropagation();">✎</button>
+                <button class="category-action-btn" onclick="deleteCategory(${node.odoo_id}); event.stopPropagation();">🗑</button>
+              </div>
+            </div>
+            ${hasChildren ? `
+              <div class="category-children collapsed">
+                ${renderTreeNodes(node.children, level + 1)}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function setupCategoryTreeEvents() {
+      // Toggle collapse/expand
+      document.querySelectorAll('.category-toggle:not(.leaf)').forEach(toggle => {
+        toggle.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const item = toggle.closest('.category-tree-item');
+          const children = item.querySelector('.category-children');
+
+          if (children) {
+            children.classList.toggle('collapsed');
+            toggle.classList.toggle('collapsed');
+            toggle.classList.toggle('expanded');
+          }
+        });
+      });
+
+      // Click en categoría para seleccionar/filtrar
+      document.querySelectorAll('.category-node').forEach(node => {
+        node.addEventListener('click', (e) => {
+          // Deseleccionar todas
+          document.querySelectorAll('.category-node').forEach(n => n.classList.remove('selected'));
+
+          // Seleccionar esta
+          node.classList.add('selected');
+
+          // Filtrar productos por esta categoría
+          const categoryId = parseInt(node.getAttribute('data-category-id'));
+          filterProductsByCategory(categoryId);
+        });
+      });
+
+      // Búsqueda de categorías
+      const searchInput = document.getElementById('category-search');
+      if (searchInput) {
+        searchInput.addEventListener('input', filterCategoryTree);
+      }
+    }
+
+    function expandAllCategories() {
+      document.querySelectorAll('.category-children').forEach(children => {
+        children.classList.remove('collapsed');
+      });
+      document.querySelectorAll('.category-toggle:not(.leaf)').forEach(toggle => {
+        toggle.classList.remove('collapsed');
+        toggle.classList.add('expanded');
+      });
+    }
+
+    function collapseAllCategories() {
+      document.querySelectorAll('.category-children').forEach(children => {
+        children.classList.add('collapsed');
+      });
+      document.querySelectorAll('.category-toggle:not(.leaf)').forEach(toggle => {
+        toggle.classList.add('collapsed');
+        toggle.classList.remove('expanded');
+      });
+    }
+
+    function filterCategoryTree() {
+      const searchTerm = document.getElementById('category-search')?.value.toLowerCase() || '';
+
+      document.querySelectorAll('.category-tree-item').forEach(item => {
+        const label = item.querySelector('.category-label').textContent.toLowerCase();
+        const match = label.includes(searchTerm);
+
+        if (searchTerm === '') {
+          item.style.display = '';
+        } else {
+          item.style.display = match ? '' : 'none';
+
+          // Si hay match, expandir padres
+          if (match) {
+            let parent = item.closest('.category-children');
+            while (parent) {
+              parent.classList.remove('collapsed');
+              const toggle = parent.previousElementSibling?.querySelector('.category-toggle');
+              if (toggle) {
+                toggle.classList.remove('collapsed');
+                toggle.classList.add('expanded');
+              }
+              parent = parent.parentElement.closest('.category-children');
+            }
+          }
+        }
+      });
+    }
+
+    function filterProductsByCategory(categoryId) {
+      // Cambiar a vista de productos
+      showView('products');
+
+      // Filtrar productos
+      const filtered = appData.products.filter(p => p.categ_id === categoryId);
+      renderFilteredProducts(filtered);
+
+      // Actualizar UI para mostrar que hay filtro activo
+      const searchBox = document.getElementById('product-search');
+      if (searchBox) {
+        const category = appData.categories.find(c => c.odoo_id === categoryId);
+        searchBox.value = '';
+        searchBox.placeholder = `Filtrando por: ${category?.complete_name || category?.name}`;
+      }
+    }
+
+    function createCategory() {
+      const modal = document.createElement('div');
+      modal.className = 'loading-overlay';
+      modal.style.zIndex = '2000';
+
+      modal.innerHTML = `
+        <div style="background: var(--bg-secondary); padding: 24px; border-radius: 8px; border: 1px solid var(--border-color); min-width: 400px;">
+          <h3 style="margin-bottom: 16px;">Nueva Categoría</h3>
+          <div style="margin-bottom: 16px;">
+            <label style="display: block; margin-bottom: 6px; font-size: 13px; color: var(--text-secondary);">Nombre:</label>
+            <input type="text" id="new-category-name" class="cell-input" style="width: 100%;" placeholder="Ej: Carnes Premium">
+          </div>
+          <div style="margin-bottom: 20px;">
+            <label style="display: block; margin-bottom: 6px; font-size: 13px; color: var(--text-secondary);">Categoría Padre (opcional):</label>
+            <select id="new-category-parent" class="cell-select" style="width: 100%;">
+              <option value="">Sin padre (categoría raíz)</option>
+            </select>
+          </div>
+          <div style="display: flex; gap: 12px; justify-content: flex-end;">
+            <button class="btn btn-secondary" onclick="this.closest('.loading-overlay').remove()">Cancelar</button>
+            <button class="btn btn-primary" id="create-category-btn">Crear</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+
+      // Cargar categorías para selector de padre
+      const parentSelect = modal.querySelector('#new-category-parent');
+      appData.categories.forEach(cat => {
+        const option = document.createElement('option');
+        option.value = cat.odoo_id;
+        option.textContent = cat.complete_name || cat.name;
+        parentSelect.appendChild(option);
+      });
+
+      modal.querySelector('#create-category-btn').addEventListener('click', () => {
+        const name = modal.querySelector('#new-category-name').value.trim();
+        const parentId = parseInt(modal.querySelector('#new-category-parent').value) || null;
+
+        if (!name) {
+          alert('El nombre es obligatorio');
+          return;
+        }
+
+        showLoading();
+        google.script.run
+          .withSuccessHandler((result) => {
+            hideLoading();
+            if (result.success) {
+              alert('✓ ' + result.message);
+              loadCategories();
+            } else {
+              alert('Error: ' + result.error);
+            }
+          })
+          .withFailureHandler(onError)
+          .createCategoryInOdoo(name, parentId);
+
+        modal.remove();
+      });
+    }
+
+    function editCategory(categoryId) {
+      const category = appData.categories.find(c => c.odoo_id === categoryId);
+      if (!category) return;
+
+      const modal = document.createElement('div');
+      modal.className = 'loading-overlay';
+      modal.style.zIndex = '2000';
+
+      modal.innerHTML = `
+        <div style="background: var(--bg-secondary); padding: 24px; border-radius: 8px; border: 1px solid var(--border-color); min-width: 400px;">
+          <h3 style="margin-bottom: 16px;">Editar Categoría</h3>
+          <div style="margin-bottom: 16px;">
+            <label style="display: block; margin-bottom: 6px; font-size: 13px; color: var(--text-secondary);">Nombre:</label>
+            <input type="text" id="edit-category-name" class="cell-input" style="width: 100%;" value="${category.name}">
+          </div>
+          <div style="margin-bottom: 20px;">
+            <label style="display: block; margin-bottom: 6px; font-size: 13px; color: var(--text-secondary);">Categoría Padre:</label>
+            <select id="edit-category-parent" class="cell-select" style="width: 100%;">
+              <option value="">Sin padre (categoría raíz)</option>
+            </select>
+          </div>
+          <div style="display: flex; gap: 12px; justify-content: flex-end;">
+            <button class="btn btn-secondary" onclick="this.closest('.loading-overlay').remove()">Cancelar</button>
+            <button class="btn btn-primary" id="update-category-btn">Guardar</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+
+      // Cargar categorías para selector de padre (excluir la misma categoría y sus hijos)
+      const parentSelect = modal.querySelector('#edit-category-parent');
+      appData.categories.forEach(cat => {
+        if (cat.odoo_id !== categoryId) { // No puede ser su propio padre
+          const option = document.createElement('option');
+          option.value = cat.odoo_id;
+          option.textContent = cat.complete_name || cat.name;
+          if (cat.odoo_id === category.parent_id) {
+            option.selected = true;
+          }
+          parentSelect.appendChild(option);
+        }
+      });
+
+      modal.querySelector('#update-category-btn').addEventListener('click', () => {
+        const name = modal.querySelector('#edit-category-name').value.trim();
+        const parentId = parseInt(modal.querySelector('#edit-category-parent').value) || null;
+
+        if (!name) {
+          alert('El nombre es obligatorio');
+          return;
+        }
+
+        showLoading();
+        google.script.run
+          .withSuccessHandler((result) => {
+            hideLoading();
+            if (result.success) {
+              alert('✓ ' + result.message);
+              loadCategories();
+            } else {
+              alert('Error: ' + result.error);
+            }
+          })
+          .withFailureHandler(onError)
+          .updateCategoryInOdoo(categoryId, name, parentId);
+
+        modal.remove();
+      });
+    }
+
+    function deleteCategory(categoryId) {
+      const category = appData.categories.find(c => c.odoo_id === categoryId);
+      if (!category) return;
+
+      if (!confirm(`¿Eliminar la categoría "${category.name}"?\n\nEsta acción NO se puede deshacer.`)) {
+        return;
+      }
+
+      showLoading();
+      google.script.run
+        .withSuccessHandler((result) => {
+          hideLoading();
+          if (result.success) {
+            alert('✓ ' + result.message);
+            loadCategories();
+          } else {
+            alert('Error: ' + result.error);
+          }
+        })
+        .withFailureHandler(onError)
+        .deleteCategoryInOdoo(categoryId);
+    }
+  </script>

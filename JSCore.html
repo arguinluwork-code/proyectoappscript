@@ -1,0 +1,200 @@
+<script>
+    // ========================================================================
+    // CORE: Estado global, inicialización, navegación, utilidades
+    // ========================================================================
+
+    // Global state (exposed to window for debugging)
+    let appData = window.appData = {
+      products: [],
+      categories: [],
+      posCategories: [],
+      taxes: [],
+      tags: [],
+      stats: {},
+      selectedProducts: new Set()
+    };
+
+    // Initialize
+    document.addEventListener('DOMContentLoaded', () => {
+      setupEventListeners();
+      loadData();
+    });
+
+    function setupEventListeners() {
+      // Navigation
+      document.querySelectorAll('.nav-item').forEach(item => {
+        item.addEventListener('click', () => {
+          const view = item.getAttribute('data-view');
+          showView(view);
+        });
+      });
+
+      // Product search
+      const searchInput = document.getElementById('product-search');
+      if (searchInput) {
+        searchInput.addEventListener('input', filterProducts);
+      }
+
+      // Product filters
+      document.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          filterProducts();
+        });
+      });
+    }
+
+    function showView(viewName) {
+      // Update nav
+      document.querySelectorAll('.nav-item').forEach(item => {
+        item.classList.remove('active');
+        if (item.getAttribute('data-view') === viewName) {
+          item.classList.add('active');
+        }
+      });
+
+      // Update title
+      const titles = {
+        dashboard: 'Dashboard',
+        products: 'Productos',
+        categories: 'Categorías',
+        tags: 'Tags',
+        analytics: 'Análisis',
+        sync: 'Sincronización'
+      };
+      document.getElementById('view-title').textContent = titles[viewName] || viewName;
+
+      // Show view
+      document.querySelectorAll('#content-area > div').forEach(view => {
+        view.classList.add('hidden');
+      });
+      document.getElementById(viewName + '-view').classList.remove('hidden');
+
+      // Load data específicos de la vista
+      if (viewName === 'categories' && appData.categories.length === 0) {
+        loadCategories();
+      } else if (viewName === 'tags' && appData.tags.length === 0) {
+        loadTags();
+      } else if (viewName === 'analytics') {
+        renderAnalytics();
+      }
+    }
+
+    function showLoading(message = 'Cargando...') {
+      document.getElementById('loading').classList.remove('hidden');
+      const loadingText = document.querySelector('.loading-text');
+      if (loadingText) loadingText.textContent = message;
+      // Disable all buttons in header-actions
+      document.querySelectorAll('.header-actions .btn').forEach(btn => btn.disabled = true);
+      document.querySelectorAll('.table-controls .btn').forEach(btn => btn.disabled = true);
+    }
+
+    function hideLoading() {
+      document.getElementById('loading').classList.add('hidden');
+      // Re-enable all buttons
+      document.querySelectorAll('.header-actions .btn').forEach(btn => btn.disabled = false);
+      document.querySelectorAll('.table-controls .btn').forEach(btn => btn.disabled = false);
+    }
+
+    function onError(error) {
+      console.error('Error:', error);
+      alert('Error: ' + error.message);
+      hideLoading();
+    }
+
+    // ========================================================================
+    // DATA LOADING
+    // ========================================================================
+
+    function loadData() {
+      showLoading();
+
+      google.script.run
+        .withSuccessHandler(onDataLoaded)
+        .withFailureHandler(onError)
+        .getProducts();
+
+      google.script.run
+        .withSuccessHandler(onStatsLoaded)
+        .getDashboardStats();
+    }
+
+    function refreshData() {
+      loadData();
+    }
+
+    function onDataLoaded(products) {
+      console.log('🔍 DEBUG - Productos cargados:', products.length);
+      console.log('🔍 DEBUG - Primer producto:', products[0]);
+      console.log('🔍 DEBUG - Tags del primer producto:', products[0]?.tags);
+
+      appData.products = products;
+      renderDashboard();
+      renderProductsTable();
+      hideLoading();
+    }
+
+    function onStatsLoaded(stats) {
+      appData.stats = stats;
+      renderStats();
+      updateSyncButton();
+    }
+
+    function updateSyncButton() {
+      const pendingCount = appData.stats.pendingSync || 0;
+      const syncBtn = document.getElementById('sync-to-odoo-btn');
+      const badge = document.getElementById('pending-count-badge');
+
+      if (pendingCount > 0) {
+        syncBtn.classList.remove('hidden');
+        badge.textContent = pendingCount;
+      } else {
+        syncBtn.classList.add('hidden');
+      }
+    }
+
+    // ========================================================================
+    // SYNC ACTIONS (Frontend triggers)
+    // ========================================================================
+
+    function syncFromOdoo() {
+      if (!confirm('¿Sincronizar todos los datos desde Odoo? Esto puede tardar varios minutos.')) {
+        return;
+      }
+
+      showLoading('Sincronizando desde Odoo...');
+      google.script.run
+        .withSuccessHandler((result) => {
+          hideLoading();
+          if (result.success) {
+            alert(`✓ ${result.message}\n\nSincronizados:\n• ${result.counts.products} productos\n• ${result.counts.categories} categorías\n• ${result.counts.posCategories} categorías POS\n• ${result.counts.taxes} impuestos`);
+            loadData();
+          } else {
+            alert('Error: ' + result.message);
+          }
+        })
+        .withFailureHandler(onError)
+        .syncFromOdooHeadless();
+    }
+
+    function syncToOdoo() {
+      if (!confirm('¿Sincronizar cambios pendientes a Odoo?')) {
+        return;
+      }
+
+      showLoading('Enviando cambios a Odoo...');
+      google.script.run
+        .withSuccessHandler((result) => {
+          hideLoading();
+          if (result.success) {
+            alert(`✓ ${result.message}`);
+            loadData();
+          } else {
+            alert('Error: ' + result.message);
+          }
+        })
+        .withFailureHandler(onError)
+        .syncToOdooHeadless();
+    }
+  </script>
